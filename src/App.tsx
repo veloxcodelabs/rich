@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Navbar } from './components/Navbar';
 import { DiscoverFeed } from './components/DiscoverFeed';
 import { AiConcierge } from './components/AiConcierge';
@@ -14,17 +14,31 @@ import { CompatibilityModal } from './components/CompatibilityModal';
 import { VipDatePlannerModal } from './components/VipDatePlannerModal';
 import { MyProfileModal } from './components/MyProfileModal';
 import { AuthModal } from './components/AuthModal';
+import { ResetPasscodeModal } from './components/ResetPasscodeModal';
 
 import { INITIAL_MEMBERS, INITIAL_EVENTS, INITIAL_USER_PERSONAS } from './data/mockMembers';
 import { MemberProfile, MatchItem, LoungeEvent, DateItinerary } from './types';
+import { loadOwnProfile, saveMemberProfile } from './lib/profile';
+import {
+  authCallback,
+  clearAuthCallbackFromUrl,
+  clearPasswordRecovery,
+  isPasswordRecoveryPending,
+  subscribeAuth,
+  supabase,
+} from './lib/supabase';
 
 export default function App() {
   const [activeTab, setActiveTab] = useState<'discover' | 'lounge' | 'messages' | 'concierge'>('discover');
   
-  // Auth state
-  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(true);
+  // Auth state. Guests browse until a Supabase session or a labeled demo pass is chosen.
+  const [isLoggedIn, setIsLoggedIn] = useState<boolean>(false);
+  const [authReady, setAuthReady] = useState(false);
+  const [isDemoSession, setIsDemoSession] = useState(false);
   const [isAuthOpen, setIsAuthOpen] = useState<boolean>(false);
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
+  const [resetOpen, setResetOpen] = useState(false);
+  const demoRef = useRef(false);
 
   // Personas
   const [personas, setPersonas] = useState<MemberProfile[]>(INITIAL_USER_PERSONAS);
@@ -106,28 +120,106 @@ export default function App() {
   };
 
   // Update Persona profile
-  const handleUpdateProfile = (updated: MemberProfile) => {
+  const handleUpdateProfile = async (updated: MemberProfile): Promise<string | null> => {
     if (!isLoggedIn) {
       setAuthMode('login');
       setIsAuthOpen(true);
-      return;
+      return 'Sign in to save your dossier.';
+    }
+    if (!isDemoSession) {
+      const message = await saveMemberProfile(updated);
+      if (message) return message;
     }
     setCurrentPersona(updated);
     setPersonas((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+    return null;
   };
 
-  // Handle Login Success
+  useEffect(() => {
+    let active = true;
+    if (isPasswordRecoveryPending()) setResetOpen(true);
+
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active || demoRef.current) return;
+      if (!data.session) {
+        setAuthReady(true);
+        if (authCallback.error || isPasswordRecoveryPending()) setResetOpen(true);
+        clearAuthCallbackFromUrl();
+        return;
+      }
+      void loadOwnProfile(data.session.user).then((profile) => {
+        if (!active || demoRef.current) return;
+        setCurrentPersona(profile);
+        setIsDemoSession(false);
+        setIsLoggedIn(true);
+        setAuthReady(true);
+        clearAuthCallbackFromUrl();
+      });
+    });
+
+    const unsubscribe = subscribeAuth((event, session) => {
+      if (event === 'PASSWORD_RECOVERY') setResetOpen(true);
+
+      if ((event === 'INITIAL_SESSION' || event === 'SIGNED_IN' || event === 'PASSWORD_RECOVERY') && session) {
+        const user = session.user;
+        window.setTimeout(() => {
+          if (demoRef.current) {
+            setAuthReady(true);
+            return;
+          }
+          void loadOwnProfile(user).then((profile) => {
+            if (demoRef.current) return;
+            setCurrentPersona(profile);
+            setIsDemoSession(false);
+            setIsLoggedIn(true);
+            setAuthReady(true);
+            clearAuthCallbackFromUrl();
+          });
+        }, 0);
+        return;
+      }
+
+      if (event === 'INITIAL_SESSION') {
+        setAuthReady(true);
+        if (authCallback.error) setResetOpen(true);
+        clearAuthCallbackFromUrl();
+      }
+
+      if (event === 'SIGNED_OUT' && !demoRef.current) {
+        setIsLoggedIn(false);
+        setIsDemoSession(false);
+        setCurrentPersona(INITIAL_USER_PERSONAS[0]);
+        setAuthReady(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      unsubscribe();
+    };
+  }, []);
+
   const handleLoginSuccess = (userProfile: MemberProfile) => {
+    demoRef.current = false;
+    setIsDemoSession(false);
     setCurrentPersona(userProfile);
     setIsLoggedIn(true);
   };
 
-  // Handle Register Success
-  const handleRegisterSuccess = (newProfile: MemberProfile) => {
-    setPersonas((prev) => [newProfile, ...prev]);
-    setCurrentPersona(newProfile);
-    setMembers((prev) => [newProfile, ...prev]);
+  const handleDemoLogin = (persona: MemberProfile) => {
+    demoRef.current = true;
+    setIsDemoSession(true);
+    setCurrentPersona(persona);
     setIsLoggedIn(true);
+    void supabase.auth.signOut();
+  };
+
+  const handleSignOut = () => {
+    demoRef.current = false;
+    setIsDemoSession(false);
+    setIsLoggedIn(false);
+    setCurrentPersona(INITIAL_USER_PERSONAS[0]);
+    void supabase.auth.signOut();
   };
 
   // Start chat from modal
@@ -208,6 +300,7 @@ export default function App() {
         matchesCount={matches.length}
         unreadCount={matches.length > 0 ? 1 : 0}
         isLoggedIn={isLoggedIn}
+        isDemoSession={isDemoSession}
         onOpenLogin={() => {
           setAuthMode('login');
           setIsAuthOpen(true);
@@ -216,11 +309,11 @@ export default function App() {
           setAuthMode('register');
           setIsAuthOpen(true);
         }}
-        onSignOut={() => setIsLoggedIn(false)}
+        onSignOut={handleSignOut}
       />
 
       {/* Guest Mode Notice when signed out */}
-      {!isLoggedIn && (
+      {authReady && !isLoggedIn && (
         <div className="bg-gradient-to-r from-[#151515] via-[#1a1813] to-[#151515] border-b border-[#d4af37]/30 px-4 py-2.5 text-center text-xs">
           <div className="max-w-4xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-2">
             <div className="flex items-center space-x-2 text-[#d4af37]">
@@ -288,6 +381,7 @@ export default function App() {
         {activeTab === 'concierge' && (
           <AiConcierge
             currentUserProfile={currentPersona}
+            isGuest={!isLoggedIn}
             allMembers={members}
             onSelectMember={(m) => setSelectedDetailMember(m)}
             onOpenDatePlanner={() => {
@@ -350,8 +444,21 @@ export default function App() {
         onClose={() => setIsAuthOpen(false)}
         initialMode={authMode}
         onLoginSuccess={handleLoginSuccess}
-        onRegisterSuccess={handleRegisterSuccess}
-        availablePersonas={personas}
+        onDemoLogin={handleDemoLogin}
+        demoPersonas={INITIAL_USER_PERSONAS}
+      />
+
+      <ResetPasscodeModal
+        isOpen={resetOpen}
+        notice={authCallback.error}
+        onClose={() => {
+          clearPasswordRecovery();
+          setResetOpen(false);
+        }}
+        onUpdated={() => {
+          clearPasswordRecovery();
+          setResetOpen(false);
+        }}
       />
 
     </div>

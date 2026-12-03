@@ -1,77 +1,88 @@
 import React, { useState } from 'react';
-import { 
-  X, 
-  Crown, 
-  ShieldCheck, 
-  Sparkles, 
-  Lock, 
-  Mail, 
-  User, 
-  Briefcase, 
-  MapPin, 
-  GraduationCap, 
-  DollarSign, 
-  CheckCircle2, 
-  ArrowRight,
+import {
+  X,
+  Crown,
+  ShieldCheck,
+  Lock,
+  Mail,
   KeyRound,
-  FileCheck2
+  FileCheck2,
 } from 'lucide-react';
 import { MemberProfile, Gender } from '../types';
+import { requestPasscodeReset, signInWithPasscode, signUpWithPasscode } from '../lib/auth';
+import { PASSCODE_MIN_LENGTH, validateLogin, validateRegister, type FieldErrors } from '../lib/validation';
 
 interface AuthModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialMode?: 'login' | 'register';
   onLoginSuccess: (userProfile: MemberProfile) => void;
-  onRegisterSuccess: (newProfile: MemberProfile) => void;
-  availablePersonas: MemberProfile[];
+  onDemoLogin: (persona: MemberProfile) => void;
+  demoPersonas: MemberProfile[];
 }
 
 const PRESET_AVATARS = [
   {
     url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=800&q=80',
     gender: 'male' as Gender,
-    label: 'Gentleman I'
+    label: 'Gentleman I',
   },
   {
     url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=800&q=80',
     gender: 'male' as Gender,
-    label: 'Gentleman II'
+    label: 'Gentleman II',
   },
   {
     url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=800&q=80',
     gender: 'female' as Gender,
-    label: 'Lady I'
+    label: 'Lady I',
   },
   {
     url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=800&q=80',
     gender: 'female' as Gender,
-    label: 'Lady II'
-  }
+    label: 'Lady II',
+  },
 ];
+
+const inputClass = (invalid: boolean, extra = '') =>
+  `w-full rounded-sm border bg-[#151515] text-xs text-[#e0e0e0] focus:outline-none placeholder-[#555555] ${extra} ${
+    invalid ? 'border-rose-500/80' : 'border-[#333333] focus:border-[#d4af37]'
+  }`;
+
+function FieldError({ id, message }: { id: string; message?: string }) {
+  if (!message) return null;
+  return (
+    <p id={id} role="alert" className="mt-1 text-[11px] text-rose-300">
+      {message}
+    </p>
+  );
+}
 
 export const AuthModal: React.FC<AuthModalProps> = ({
   isOpen,
   onClose,
   initialMode = 'login',
   onLoginSuccess,
-  onRegisterSuccess,
-  availablePersonas
+  onDemoLogin,
+  demoPersonas,
 }) => {
-  const [mode, setMode] = useState<'login' | 'register'>(initialMode);
+  const [mode, setMode] = useState<'login' | 'register' | 'forgot'>(initialMode);
 
-  // Sync mode when initialMode changes
   React.useEffect(() => {
     setMode(initialMode);
   }, [initialMode, isOpen]);
 
-  // Login Form States
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginLoading, setLoginLoading] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginErrors, setLoginErrors] = useState<FieldErrors>({});
 
-  // Register Form States
+  const [forgotEmail, setForgotEmail] = useState('');
+  const [forgotError, setForgotError] = useState('');
+  const [forgotNotice, setForgotNotice] = useState('');
+  const [forgotLoading, setForgotLoading] = useState(false);
+
   const [regName, setRegName] = useState('');
   const [regAge, setRegAge] = useState('28');
   const [regGender, setRegGender] = useState<Gender>('female');
@@ -80,185 +91,207 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [regCity, setRegCity] = useState('Monaco');
   const [regProfession, setRegProfession] = useState('High Jewelry Curator & Private Investor');
   const [regCompany, setRegCompany] = useState('Maison Privée Geneva');
-  const [regEducation, setRegEducation] = useState('Sorbonne & GIA London');
-  const [regHeadline, setRegHeadline] = useState('Living between Monte Carlo, St. Moritz & Milan');
-  const [regBio, setRegBio] = useState('Curator of rare gems and contemporary art. Passionate about superyacht regattas, Michelin-starred gastronomy, and private opera galas.');
-  const [regIdealDate, setRegIdealDate] = useState('Sunset Dom Pérignon on a Riva yacht cruising the Cap d\'Antibes followed by dinner at Mirazur.');
+  const [regEducation] = useState('Sorbonne & GIA London');
+  const [regHeadline] = useState('Living between Monte Carlo, St. Moritz & Milan');
+  const [regBio, setRegBio] = useState(
+    'Curator of rare gems and contemporary art. Passionate about superyacht regattas, Michelin-starred gastronomy, and private opera galas.',
+  );
+  const [regIdealDate] = useState(
+    "Sunset Dom Pérignon on a Riva yacht cruising the Cap d'Antibes followed by dinner at Mirazur.",
+  );
   const [regNetWorth, setRegNetWorth] = useState('$10M - $25M Verified');
   const [regPhoto, setRegPhoto] = useState(PRESET_AVATARS[2].url);
   const [regLoading, setRegLoading] = useState(false);
-  const [regVettingStep, setRegVettingStep] = useState<string>('');
+  const [regError, setRegError] = useState('');
+  const [regErrors, setRegErrors] = useState<FieldErrors>({});
+  const [confirmEmail, setConfirmEmail] = useState('');
 
   if (!isOpen) return null;
 
-  const handleLoginSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginLoading(true);
+  const switchMode = (next: 'login' | 'register' | 'forgot') => {
+    setMode(next);
     setLoginError('');
-
-    setTimeout(() => {
-      // Find matching or default to first persona
-      const matched = availablePersonas.find(
-        p => p.name.toLowerCase().includes(loginEmail.toLowerCase()) || loginEmail === ''
-      ) || availablePersonas[0];
-
-      setLoginLoading(false);
-      onLoginSuccess(matched);
-      onClose();
-    }, 900);
+    setRegError('');
+    setForgotError('');
+    setForgotNotice('');
+    setLoginErrors({});
+    setRegErrors({});
   };
 
-  const handleQuickLogin = (persona: MemberProfile) => {
+  const handleLoginSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const errors = validateLogin({ email: loginEmail, passcode: loginPassword });
+    setLoginErrors(errors);
+    setLoginError('');
+    if (Object.keys(errors).length > 0) return;
+
     setLoginLoading(true);
-    setTimeout(() => {
-      setLoginLoading(false);
-      onLoginSuccess(persona);
-      onClose();
-    }, 600);
+    const result = await signInWithPasscode(loginEmail, loginPassword);
+    setLoginLoading(false);
+    if ('message' in result) {
+      setLoginError(result.message);
+      return;
+    }
+    onLoginSuccess(result.profile);
+    onClose();
   };
 
-  const handleRegisterSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!regName.trim()) return;
+  const handleForgotSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const emailError = validateLogin({ email: forgotEmail, passcode: 'placeholder' }).email;
+    setForgotError(emailError || '');
+    setForgotNotice('');
+    if (emailError) return;
+
+    setForgotLoading(true);
+    const message = await requestPasscodeReset(forgotEmail);
+    setForgotLoading(false);
+    if (message) {
+      setForgotError(message);
+      return;
+    }
+    setForgotNotice(
+      `If ${forgotEmail.trim()} has a membership, a reset link is on its way. Open it to return to rich.martitony.com and choose a new passcode. Use the same browser you used to request the link.`,
+    );
+  };
+
+  const handleRegisterSubmit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    const errors = validateRegister({
+      name: regName,
+      email: regEmail,
+      passcode: regPassword,
+      age: regAge,
+    });
+    setRegErrors(errors);
+    setRegError('');
+    setConfirmEmail('');
+    if (Object.keys(errors).length > 0) return;
 
     setRegLoading(true);
-    setRegVettingStep('Initiating Biometric & Asset Verification...');
+    const result = await signUpWithPasscode(regEmail, regPassword, {
+      fullName: regName.trim(),
+      cohort: regGender,
+      age: Number(regAge),
+      residence: regCity,
+      assetTier: regNetWorth,
+      profession: regProfession,
+      enterprise: regCompany,
+      education: regEducation,
+      headline: regHeadline,
+      bio: regBio,
+      idealDate: regIdealDate,
+      portraitUrl: regPhoto,
+    });
+    setRegLoading(false);
 
-    setTimeout(() => {
-      setRegVettingStep('Vetting Club Credentials with Admissions Committee...');
-    }, 800);
-
-    setTimeout(() => {
-      setRegVettingStep('Approving Black Tier Lifetime Membership...');
-    }, 1600);
-
-    setTimeout(() => {
-      const newProfile: MemberProfile = {
-        id: `user-${Date.now()}`,
-        name: regName,
-        age: parseInt(regAge) || 28,
-        gender: regGender,
-        headline: regHeadline || `${regProfession} based in ${regCity}`,
-        profession: regProfession,
-        companyOrAffiliation: regCompany,
-        education: regEducation,
-        location: {
-          city: regCity,
-          country: regCity === 'Monaco' ? 'Monaco' : regCity === 'London' ? 'United Kingdom' : regCity === 'Paris' ? 'France' : regCity === 'New York' ? 'United States' : 'United Arab Emirates'
-        },
-        netWorthBracket: regNetWorth,
-        bio: regBio,
-        photos: [regPhoto],
-        badges: [
-          { label: 'Black Tier Founding', type: 'black_card' },
-          { label: 'Asset Verified', type: 'verified_asset' },
-          { label: 'Club Approved', type: 'founder' }
-        ],
-        lifestyle: ['Private Aviation', 'Fine Art', 'Superyachts', 'Haute Horlogerie'],
-        interests: ['Michelin Dining', 'Opera & Galas', 'Wine Collecting', 'Philanthropy'],
-        favoriteDestinations: [regCity, 'St. Moritz', 'Cap d\'Antibes', 'Aspen'],
-        idealDate: regIdealDate,
-        passions: ['Art Basel', 'Monaco Yacht Show', 'Wimbledon Private Box'],
-        luxuryPreferences: {
-          champagne: 'Dom Pérignon P2 2004',
-          watchOrJewelry: 'Patek Philippe Nautilus / Graff Diamonds',
-          preferredGetaway: 'Villa in Saint-Jean-Cap-Ferrat',
-          fineDining: 'L\'Ambroisie Paris'
-        },
-        verified: true,
-        activeStatus: 'Online'
-      };
-
-      setRegLoading(false);
-      setRegVettingStep('');
-      onRegisterSuccess(newProfile);
+    if (result.status === 'error') {
+      setRegError(result.message);
+      return;
+    }
+    if (result.status === 'signed-in') {
+      onLoginSuccess(result.profile);
       onClose();
-    }, 2400);
+      return;
+    }
+    setConfirmEmail(result.email);
   };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-black/85 backdrop-blur-md overflow-y-auto">
       <div className="relative w-full max-w-xl rounded-xl border border-[#222222] bg-[#0d0d0d] shadow-2xl p-6 sm:p-8 overflow-hidden my-auto max-h-[92vh] overflow-y-auto">
-        
-        {/* Close Button */}
         <button
+          type="button"
           onClick={onClose}
+          aria-label="Close"
           className="absolute top-4 right-4 z-20 flex h-8 w-8 items-center justify-center rounded-full bg-[#151515] text-[#888888] hover:text-white border border-[#333333] transition-all"
         >
           <X className="h-4 w-4" />
         </button>
 
-        {/* Modal Header */}
         <div className="space-y-1 text-center pb-5 border-b border-[#222222]">
           <div className="inline-flex items-center space-x-2 rounded-sm border border-[#d4af37]/40 bg-[#151515] px-3 py-1 text-xs font-semibold uppercase tracking-widest text-[#d4af37]">
             <Crown className="h-3.5 w-3.5" />
             <span>AURA PRIVÉ ADMISSIONS</span>
           </div>
           <h2 className="font-serif text-xl sm:text-2xl font-bold text-[#ffffff] uppercase tracking-wider mt-1">
-            {mode === 'login' ? 'Private Member Access' : 'Apply for VIP Membership'}
+            {mode === 'login' ? 'Private Member Access' : mode === 'forgot' ? 'Reset your passcode' : 'Apply for VIP Membership'}
           </h2>
           <p className="text-xs text-[#888888] max-w-md mx-auto">
-            {mode === 'login' 
-              ? 'Enter your confidential credentials to enter the Black Tier matchmaking portal.' 
-              : 'Submit your credentials for committee review. Approved applicants receive immediate access.'}
+            {mode === 'login'
+              ? 'Enter the email and passcode for the membership registered to this account.'
+              : mode === 'forgot'
+                ? 'We will email a reset link that returns you to rich.martitony.com.'
+                : 'Submit your credentials for committee review. Confirm the email before your first sign-in.'}
           </p>
         </div>
 
-        {/* Switch Mode Tabs */}
-        <div className="mt-5 flex rounded-sm border border-[#222222] bg-[#050505] p-1">
-          <button
-            type="button"
-            onClick={() => setMode('login')}
-            className={`flex-1 py-2 text-xs font-semibold uppercase tracking-widest transition-all rounded-sm ${
-              mode === 'login'
-                ? 'bg-[#151515] border border-[#d4af37]/50 text-[#d4af37] shadow-sm'
-                : 'text-[#888888] hover:text-white'
-            }`}
-          >
-            Member Sign In
-          </button>
-          <button
-            type="button"
-            onClick={() => setMode('register')}
-            className={`flex-1 py-2 text-xs font-semibold uppercase tracking-widest transition-all rounded-sm ${
-              mode === 'register'
-                ? 'bg-gradient-to-tr from-[#c5a059] to-[#8e6e3d] text-white font-bold shadow-sm'
-                : 'text-[#888888] hover:text-white'
-            }`}
-          >
-            Apply for Membership
-          </button>
-        </div>
+        {mode !== 'forgot' && (
+          <div className="mt-5 flex rounded-sm border border-[#222222] bg-[#050505] p-1">
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className={`flex-1 py-2 text-xs font-semibold uppercase tracking-widest transition-all rounded-sm ${
+                mode === 'login'
+                  ? 'bg-[#151515] border border-[#d4af37]/50 text-[#d4af37] shadow-sm'
+                  : 'text-[#888888] hover:text-white'
+              }`}
+            >
+              Member Sign In
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('register')}
+              className={`flex-1 py-2 text-xs font-semibold uppercase tracking-widest transition-all rounded-sm ${
+                mode === 'register'
+                  ? 'bg-gradient-to-tr from-[#c5a059] to-[#8e6e3d] text-white font-bold shadow-sm'
+                  : 'text-[#888888] hover:text-white'
+              }`}
+            >
+              Apply for Membership
+            </button>
+          </div>
+        )}
 
-        {/* LOGIN FORM */}
         {mode === 'login' && (
           <div className="mt-6 space-y-6">
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
+            <form onSubmit={handleLoginSubmit} noValidate className="space-y-4">
               <div>
-                <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1.5">
-                  Member Email or Black Card ID
+                <label htmlFor="login-email" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1.5">
+                  Member Email
                 </label>
                 <div className="relative">
                   <input
-                    type="text"
-                    required
+                    id="login-email"
+                    type="email"
+                    autoComplete="email"
                     placeholder="e.g. alexander.vance@auraprive.club"
                     value={loginEmail}
-                    onChange={(e) => setLoginEmail(e.target.value)}
-                    className="w-full rounded-sm border border-[#333333] bg-[#151515] pl-9 pr-3.5 py-2.5 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none placeholder-[#555555]"
+                    aria-invalid={Boolean(loginErrors.email)}
+                    aria-describedby={loginErrors.email ? 'login-email-error' : undefined}
+                    onChange={(event) => {
+                      setLoginEmail(event.target.value);
+                      setLoginErrors((current) => ({ ...current, email: undefined }));
+                      setLoginError('');
+                    }}
+                    className={inputClass(Boolean(loginErrors.email), 'pl-9 pr-3.5 py-2.5')}
                   />
                   <Mail className="h-4 w-4 text-[#888888] absolute left-3 top-1/2 -translate-y-1/2" />
                 </div>
+                <FieldError id="login-email-error" message={loginErrors.email} />
               </div>
 
               <div>
                 <div className="flex items-center justify-between mb-1.5">
-                  <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888]">
+                  <label htmlFor="login-passcode" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888]">
                     Confidential Passcode
                   </label>
                   <button
                     type="button"
-                    onClick={() => alert('Please contact your Private Concierge via concierge@auraprive.club for passcode recovery.')}
+                    onClick={() => {
+                      setForgotEmail(loginEmail);
+                      switchMode('forgot');
+                    }}
                     className="text-[10px] uppercase tracking-wider text-[#d4af37] hover:underline"
                   >
                     Forgot Code?
@@ -266,25 +299,35 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
                 <div className="relative">
                   <input
+                    id="login-passcode"
                     type="password"
-                    required
-                    placeholder="••••••••••••"
+                    autoComplete="current-password"
+                    placeholder="••••••••"
                     value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
-                    className="w-full rounded-sm border border-[#333333] bg-[#151515] pl-9 pr-3.5 py-2.5 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none placeholder-[#555555]"
+                    aria-invalid={Boolean(loginErrors.passcode)}
+                    aria-describedby={loginErrors.passcode ? 'login-passcode-error' : undefined}
+                    onChange={(event) => {
+                      setLoginPassword(event.target.value);
+                      setLoginErrors((current) => ({ ...current, passcode: undefined }));
+                      setLoginError('');
+                    }}
+                    className={inputClass(Boolean(loginErrors.passcode), 'pl-9 pr-3.5 py-2.5')}
                   />
                   <KeyRound className="h-4 w-4 text-[#888888] absolute left-3 top-1/2 -translate-y-1/2" />
                 </div>
+                <FieldError id="login-passcode-error" message={loginErrors.passcode} />
               </div>
 
-              <div className="flex items-center justify-between text-xs text-[#888888] pt-1">
-                <label className="flex items-center space-x-2 cursor-pointer">
-                  <input type="checkbox" defaultChecked className="rounded-sm accent-[#d4af37]" />
-                  <span className="text-[11px]">Remember terminal authentication</span>
-                </label>
+              {loginError && (
+                <p role="alert" className="rounded-sm border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                  {loginError}
+                </p>
+              )}
+
+              <div className="flex items-center justify-end text-xs text-[#888888] pt-1">
                 <span className="flex items-center space-x-1 text-[#d4af37] text-[10px] uppercase tracking-widest font-mono">
                   <ShieldCheck className="h-3 w-3" />
-                  <span>256-Bit Encrypted</span>
+                  <span>Account session</span>
                 </span>
               </div>
 
@@ -307,30 +350,37 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               </button>
             </form>
 
-            {/* Quick Demo Login Option */}
             <div className="border-t border-[#222222] pt-4">
-              <span className="text-[10px] font-bold uppercase tracking-widest text-[#888888] block mb-2 text-center">
-                Instant VIP Pass / Test Member Profiles
+              <span className="text-[10px] font-bold uppercase tracking-widest text-[#d4af37] block mb-1 text-center">
+                Demo only — Instant VIP pass
               </span>
+              <p className="text-[10px] text-[#888888] text-center mb-2">
+                These sample profiles open the lounge without a real account. They are not memberships.
+              </p>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {availablePersonas.map((p) => (
+                {demoPersonas.map((persona) => (
                   <button
-                    key={p.id}
+                    key={persona.id}
                     type="button"
-                    onClick={() => handleQuickLogin(p)}
+                    onClick={() => {
+                      onDemoLogin(persona);
+                      onClose();
+                    }}
                     className="flex items-center space-x-2.5 rounded-sm border border-[#222222] bg-[#111111] p-2 hover:border-[#d4af37]/60 hover:bg-[#151515] transition-all text-left group"
                   >
                     <img
-                      src={p.photos[0]}
-                      alt={p.name}
+                      src={persona.photos[0]}
+                      alt=""
                       className="h-8 w-8 rounded-full object-cover ring-1 ring-[#333333] group-hover:ring-[#d4af37]"
                     />
                     <div className="min-w-0 flex-1">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-white truncate">{p.name}</span>
-                        <span className="text-[9px] text-[#d4af37] font-mono">{p.gender === 'male' ? 'Gentleman' : 'Lady'}</span>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-white truncate">{persona.name}</span>
+                        <span className="shrink-0 rounded-sm border border-[#d4af37]/50 px-1.5 py-0.5 text-[8px] font-bold uppercase tracking-widest text-[#d4af37]">
+                          Demo
+                        </span>
                       </div>
-                      <p className="text-[10px] text-[#888888] truncate">{p.profession}</p>
+                      <p className="text-[10px] text-[#888888] truncate">{persona.profession}</p>
                     </div>
                   </button>
                 ))}
@@ -339,29 +389,76 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-        {/* REGISTRATION / MEMBERSHIP APPLICATION FORM */}
+        {mode === 'forgot' && (
+          <form onSubmit={handleForgotSubmit} noValidate className="mt-6 space-y-4">
+            <div>
+              <label htmlFor="forgot-email" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1.5">
+                Membership email
+              </label>
+              <input
+                id="forgot-email"
+                type="email"
+                autoComplete="email"
+                value={forgotEmail}
+                aria-invalid={Boolean(forgotError && !forgotNotice)}
+                onChange={(event) => {
+                  setForgotEmail(event.target.value);
+                  setForgotError('');
+                  setForgotNotice('');
+                }}
+                className={inputClass(Boolean(forgotError), 'px-3.5 py-2.5')}
+              />
+              {forgotError && (
+                <p role="alert" className="mt-1 text-[11px] text-rose-300">{forgotError}</p>
+              )}
+            </div>
+            {forgotNotice && (
+              <p role="status" className="rounded-sm border border-[#d4af37]/40 bg-[#151515] px-3 py-2 text-xs text-[#e0e0e0]">
+                {forgotNotice}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={forgotLoading}
+              className="w-full rounded-sm bg-gradient-to-tr from-[#c5a059] to-[#8e6e3d] py-3 text-xs uppercase tracking-widest font-bold text-white disabled:opacity-50"
+            >
+              {forgotLoading ? 'Sending reset link...' : 'Email reset link'}
+            </button>
+            <button
+              type="button"
+              onClick={() => switchMode('login')}
+              className="w-full text-[11px] uppercase tracking-widest text-[#888888] hover:text-[#d4af37]"
+            >
+              Back to sign in
+            </button>
+          </form>
+        )}
+
         {mode === 'register' && (
           <div className="mt-6 space-y-6">
-            {regLoading ? (
-              <div className="py-16 text-center space-y-4">
-                <div className="inline-block h-10 w-10 animate-spin rounded-full border-2 border-[#d4af37] border-t-transparent" />
-                <div className="space-y-1">
-                  <h3 className="font-serif text-lg font-bold text-white uppercase tracking-wider">
-                    Executive Vetting in Progress
-                  </h3>
-                  <p className="text-xs text-[#d4af37] font-mono animate-pulse">
-                    {regVettingStep}
-                  </p>
-                </div>
+            {confirmEmail ? (
+              <div className="py-8 text-center space-y-3" role="status">
+                <Mail className="h-8 w-8 text-[#d4af37] mx-auto" />
+                <h3 className="font-serif text-lg font-bold text-white uppercase tracking-wider">Check your inbox</h3>
+                <p className="text-xs text-[#cccccc] leading-relaxed max-w-md mx-auto">
+                  We sent a confirmation link to <span className="text-[#d4af37]">{confirmEmail}</span>. Open it to
+                  activate your membership, then sign in with your passcode. Email confirmation is required before
+                  the first login. The link returns you to Aura Privé.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => switchMode('login')}
+                  className="inline-flex items-center rounded-sm border border-[#d4af37]/50 px-4 py-2 text-[11px] uppercase tracking-widest text-[#d4af37]"
+                >
+                  Go to sign in
+                </button>
               </div>
             ) : (
-              <form onSubmit={handleRegisterSubmit} className="space-y-4">
-                
-                {/* Gender / Membership Cohort */}
+              <form onSubmit={handleRegisterSubmit} noValidate className="space-y-4">
                 <div>
-                  <label className="text-[11px] font-semibold uppercase tracking-widest text-[#d4af37] block mb-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-widest text-[#d4af37] block mb-1.5">
                     Membership Cohort
-                  </label>
+                  </span>
                   <div className="grid grid-cols-2 gap-2">
                     <button
                       type="button"
@@ -375,7 +472,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           : 'border-[#333333] bg-[#0a0a0a] text-[#888888] hover:text-white'
                       }`}
                     >
-                      💎 Accomplished Gentleman
+                      Accomplished Gentleman
                     </button>
                     <button
                       type="button"
@@ -389,82 +486,109 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                           : 'border-[#333333] bg-[#0a0a0a] text-[#888888] hover:text-white'
                       }`}
                     >
-                      ✨ Hot Woman
+                      Exceptional Woman
                     </button>
                   </div>
                 </div>
 
-                {/* Name & Age */}
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="sm:col-span-2">
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-name" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Full Legal Name
                     </label>
                     <input
+                      id="reg-name"
                       type="text"
-                      required
-                      placeholder="e.g. Lord Julian Sterling"
+                      autoComplete="name"
+                      placeholder="e.g. Julian Sterling"
                       value={regName}
-                      onChange={(e) => setRegName(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      aria-invalid={Boolean(regErrors.name)}
+                      aria-describedby={regErrors.name ? 'reg-name-error' : undefined}
+                      onChange={(event) => {
+                        setRegName(event.target.value);
+                        setRegErrors((current) => ({ ...current, name: undefined }));
+                      }}
+                      className={inputClass(Boolean(regErrors.name), 'px-3.5 py-2')}
                     />
+                    <FieldError id="reg-name-error" message={regErrors.name} />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-age" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Age
                     </label>
                     <input
+                      id="reg-age"
                       type="number"
-                      required
-                      min="18"
-                      max="80"
+                      min={18}
+                      max={80}
                       value={regAge}
-                      onChange={(e) => setRegAge(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      aria-invalid={Boolean(regErrors.age)}
+                      aria-describedby={regErrors.age ? 'reg-age-error' : undefined}
+                      onChange={(event) => {
+                        setRegAge(event.target.value);
+                        setRegErrors((current) => ({ ...current, age: undefined }));
+                      }}
+                      className={inputClass(Boolean(regErrors.age), 'px-3.5 py-2')}
                     />
+                    <FieldError id="reg-age-error" message={regErrors.age} />
                   </div>
                 </div>
 
-                {/* Email & Passcode */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-email" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       VIP Email Address
                     </label>
                     <input
+                      id="reg-email"
                       type="email"
-                      required
+                      autoComplete="email"
                       placeholder="your.name@private.com"
                       value={regEmail}
-                      onChange={(e) => setRegEmail(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      aria-invalid={Boolean(regErrors.email)}
+                      aria-describedby={regErrors.email ? 'reg-email-error' : undefined}
+                      onChange={(event) => {
+                        setRegEmail(event.target.value);
+                        setRegErrors((current) => ({ ...current, email: undefined }));
+                      }}
+                      className={inputClass(Boolean(regErrors.email), 'px-3.5 py-2')}
                     />
+                    <FieldError id="reg-email-error" message={regErrors.email} />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-passcode" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Private Passcode
                     </label>
                     <input
+                      id="reg-passcode"
                       type="password"
-                      required
-                      placeholder="Create confidential code"
+                      autoComplete="new-password"
+                      placeholder={`At least ${PASSCODE_MIN_LENGTH} characters`}
                       value={regPassword}
-                      onChange={(e) => setRegPassword(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      aria-invalid={Boolean(regErrors.passcode)}
+                      aria-describedby="reg-passcode-hint"
+                      onChange={(event) => {
+                        setRegPassword(event.target.value);
+                        setRegErrors((current) => ({ ...current, passcode: undefined }));
+                      }}
+                      className={inputClass(Boolean(regErrors.passcode), 'px-3.5 py-2')}
                     />
+                    <p id="reg-passcode-hint" className={`mt-1 text-[11px] ${regErrors.passcode ? 'text-rose-300' : 'text-[#666666]'}`} role={regErrors.passcode ? 'alert' : undefined}>
+                      {regErrors.passcode || `At least ${PASSCODE_MIN_LENGTH} characters.`}
+                    </p>
                   </div>
                 </div>
 
-                {/* City & Net Worth */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-city" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Primary Residence
                     </label>
                     <select
+                      id="reg-city"
                       value={regCity}
-                      onChange={(e) => setRegCity(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      onChange={(event) => setRegCity(event.target.value)}
+                      className={inputClass(false, 'px-3 py-2')}
                     >
                       <option value="Monaco">Monaco</option>
                       <option value="London">London, UK</option>
@@ -477,13 +601,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     </select>
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-tier" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Liquid Asset Tier
                     </label>
                     <select
+                      id="reg-tier"
                       value={regNetWorth}
-                      onChange={(e) => setRegNetWorth(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      onChange={(event) => setRegNetWorth(event.target.value)}
+                      className={inputClass(false, 'px-3 py-2')}
                     >
                       <option value="$5M - $10M Verified">$5M - $10M Verified</option>
                       <option value="$10M - $25M Verified">$10M - $25M Verified</option>
@@ -493,90 +618,85 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                 </div>
 
-                {/* Profession & Company */}
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-profession" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Profession & Role
                     </label>
                     <input
+                      id="reg-profession"
                       type="text"
-                      placeholder="e.g. Managing Partner / Supermodel"
                       value={regProfession}
-                      onChange={(e) => setRegProfession(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      onChange={(event) => setRegProfession(event.target.value)}
+                      className={inputClass(false, 'px-3.5 py-2')}
                     />
                   </div>
                   <div>
-                    <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                    <label htmlFor="reg-enterprise" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                       Enterprise / Alma Mater
                     </label>
                     <input
+                      id="reg-enterprise"
                       type="text"
-                      placeholder="e.g. Oxford / Private Family Office"
                       value={regCompany}
-                      onChange={(e) => setRegCompany(e.target.value)}
-                      className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                      onChange={(event) => setRegCompany(event.target.value)}
+                      className={inputClass(false, 'px-3.5 py-2')}
                     />
                   </div>
                 </div>
 
-                {/* Select Portrait */}
                 <div>
-                  <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1.5">
+                  <span className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1.5">
                     Select Verified Portrait
-                  </label>
+                  </span>
                   <div className="flex items-center space-x-3 overflow-x-auto py-1">
-                    {PRESET_AVATARS.map((av, idx) => (
+                    {PRESET_AVATARS.map((avatar) => (
                       <button
-                        key={idx}
+                        key={avatar.url}
                         type="button"
-                        onClick={() => setRegPhoto(av.url)}
+                        onClick={() => setRegPhoto(avatar.url)}
+                        aria-label={avatar.label}
                         className={`relative rounded-full p-0.5 transition-all shrink-0 ${
-                          regPhoto === av.url ? 'ring-2 ring-[#d4af37]' : 'opacity-60 hover:opacity-100'
+                          regPhoto === avatar.url ? 'ring-2 ring-[#d4af37]' : 'opacity-60 hover:opacity-100'
                         }`}
                       >
-                        <img
-                          src={av.url}
-                          alt={av.label}
-                          className="h-12 w-12 rounded-full object-cover"
-                        />
-                        {regPhoto === av.url && (
-                          <span className="absolute bottom-0 right-0 h-4 w-4 bg-[#d4af37] rounded-full text-black flex items-center justify-center text-[10px] font-bold">
-                            ✓
-                          </span>
-                        )}
+                        <img src={avatar.url} alt="" className="h-12 w-12 rounded-full object-cover" />
                       </button>
                     ))}
                   </div>
                 </div>
 
-                {/* Bio */}
                 <div>
-                  <label className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
+                  <label htmlFor="reg-bio" className="text-[11px] font-semibold uppercase tracking-widest text-[#888888] block mb-1">
                     Lifestyle Statement & Bio
                   </label>
                   <textarea
+                    id="reg-bio"
                     rows={2}
                     value={regBio}
-                    onChange={(e) => setRegBio(e.target.value)}
-                    className="w-full rounded-sm border border-[#333333] bg-[#151515] px-3.5 py-2 text-xs text-[#e0e0e0] focus:border-[#d4af37] focus:outline-none"
+                    onChange={(event) => setRegBio(event.target.value)}
+                    className={inputClass(false, 'px-3.5 py-2')}
                   />
                 </div>
 
-                {/* Submit Application Button */}
+                {regError && (
+                  <p role="alert" className="rounded-sm border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
+                    {regError}
+                  </p>
+                )}
+
                 <button
                   type="submit"
-                  className="w-full flex items-center justify-center space-x-2 rounded-sm bg-gradient-to-tr from-[#c5a059] to-[#8e6e3d] py-3 text-xs uppercase tracking-widest font-bold text-white hover:brightness-110 transition-all shadow-md"
+                  disabled={regLoading}
+                  className="w-full flex items-center justify-center space-x-2 rounded-sm bg-gradient-to-tr from-[#c5a059] to-[#8e6e3d] py-3 text-xs uppercase tracking-widest font-bold text-white hover:brightness-110 transition-all shadow-md disabled:opacity-50"
                 >
                   <FileCheck2 className="h-4 w-4" />
-                  <span>Submit Application for Instant Vetting</span>
+                  <span>{regLoading ? 'Submitting application...' : 'Submit Application'}</span>
                 </button>
               </form>
             )}
           </div>
         )}
-
       </div>
     </div>
   );

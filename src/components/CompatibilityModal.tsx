@@ -15,6 +15,7 @@ import {
   Wine
 } from 'lucide-react';
 import { MemberProfile, CompatibilityReport } from '../types';
+import { postJson } from '../lib/api';
 
 interface CompatibilityModalProps {
   member: MemberProfile | null;
@@ -33,6 +34,7 @@ export const CompatibilityModal: React.FC<CompatibilityModalProps> = ({
 }) => {
   const [report, setReport] = useState<CompatibilityReport | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
   const [copiedStarter, setCopiedStarter] = useState<number | null>(null);
 
   useEffect(() => {
@@ -40,28 +42,23 @@ export const CompatibilityModal: React.FC<CompatibilityModalProps> = ({
 
     let isMounted = true;
     setLoading(true);
+    setError('');
+    setReport(null);
 
-    fetch('/api/gemini/compatibility', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        userProfile: currentUserProfile,
-        targetMember: member
-      })
-    })
-      .then((res) => res.json())
-      .then((data) => {
-        if (isMounted) {
-          setReport(data);
-          setLoading(false);
-        }
-      })
-      .catch((err) => {
-        console.error(err);
-        if (isMounted) {
-          setLoading(false);
-        }
-      });
+    postJson<CompatibilityReport & { error?: string }>('/api/gemini/compatibility', {
+      userProfile: currentUserProfile,
+      targetMember: member
+    }).then((result) => {
+      if (!isMounted) return;
+      const reportData = result.data;
+      if (!result.ok || !reportData?.pillars || typeof reportData.overallScore !== 'number') {
+        setError(reportData?.error || 'The chemistry reading could not be completed. Please close this and try again.');
+        setReport(null);
+      } else {
+        setReport(reportData);
+      }
+      setLoading(false);
+    });
 
     return () => {
       isMounted = false;
@@ -118,7 +115,7 @@ export const CompatibilityModal: React.FC<CompatibilityModalProps> = ({
                 <Heart className="h-5 w-5 sm:h-6 sm:w-6 text-white fill-white" />
               </div>
               <span className="text-[10px] font-bold text-[#d4af37] tracking-widest mt-1 uppercase">
-                {loading ? 'Evaluating...' : `${report?.overallScore || 94}% MATCH`}
+                {loading ? 'Evaluating...' : report ? `${report.overallScore}% MATCH` : 'Unavailable'}
               </span>
             </div>
 
@@ -281,7 +278,11 @@ export const CompatibilityModal: React.FC<CompatibilityModalProps> = ({
             </div>
 
           </div>
-        ) : null}
+        ) : (
+          <div className="py-16 text-center space-y-3" role="alert">
+            <p className="text-sm text-rose-200">{error || 'The chemistry reading could not be completed.'}</p>
+          </div>
+        )}
 
       </div>
     </div>

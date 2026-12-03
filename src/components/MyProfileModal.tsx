@@ -16,12 +16,13 @@ import {
   LogIn
 } from 'lucide-react';
 import { MemberProfile } from '../types';
+import { postJson } from '../lib/api';
 
 interface MyProfileModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentPersona: MemberProfile;
-  onUpdateProfile: (updated: MemberProfile) => void;
+  onUpdateProfile: (updated: MemberProfile) => void | Promise<string | null>;
   personas: MemberProfile[];
   onSwitchPersona: (persona: MemberProfile) => void;
   isLoggedIn?: boolean;
@@ -42,6 +43,8 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
   const [bio, setBio] = useState(currentPersona.bio);
   const [idealDate, setIdealDate] = useState(currentPersona.idealDate);
   const [loadingPolish, setLoadingPolish] = useState(false);
+  const [polishError, setPolishError] = useState('');
+  const [saveError, setSaveError] = useState('');
   const [polishResult, setPolishResult] = useState<{
     polishedHeadline: string;
     polishedBio: string;
@@ -64,29 +67,36 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
       return;
     }
     setLoadingPolish(true);
-    try {
-      const res = await fetch('/api/gemini/profile-polish', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          currentProfile: {
-            ...currentPersona,
-            headline,
-            bio,
-            idealDate
-          }
-        })
-      });
-      const data = await res.json();
-      setPolishResult(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingPolish(false);
+    setPolishError('');
+    const result = await postJson<{
+      polishedHeadline?: string;
+      polishedBio?: string;
+      luxuryRating?: string;
+      curatorTips?: string[];
+      error?: string;
+    }>('/api/gemini/profile-polish', {
+      currentProfile: {
+        ...currentPersona,
+        headline,
+        bio,
+        idealDate,
+      },
+    });
+    setLoadingPolish(false);
+    if (!result.ok || !result.data?.polishedHeadline || !result.data.polishedBio) {
+      setPolishError(result.data?.error || 'The curator could not polish this dossier. Please try again.');
+      setPolishResult(null);
+      return;
     }
+    setPolishResult({
+      polishedHeadline: result.data.polishedHeadline,
+      polishedBio: result.data.polishedBio,
+      luxuryRating: result.data.luxuryRating || '',
+      curatorTips: result.data.curatorTips || [],
+    });
   };
 
-  const applyPolish = () => {
+  const applyPolish = async () => {
     if (!isLoggedIn) {
       if (onOpenLogin) onOpenLogin();
       return;
@@ -99,12 +109,16 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
         headline: polishResult.polishedHeadline,
         bio: polishResult.polishedBio
       };
-      onUpdateProfile(updated);
+      const message = await onUpdateProfile(updated);
+      if (message) {
+        setSaveError(message);
+        return;
+      }
       setPolishResult(null);
     }
   };
 
-  const handleSave = () => {
+  const handleSave = async () => {
     if (!isLoggedIn) {
       if (onOpenLogin) onOpenLogin();
       return;
@@ -115,7 +129,11 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
       bio,
       idealDate
     };
-    onUpdateProfile(updated);
+    const message = await onUpdateProfile(updated);
+    if (message) {
+      setSaveError(message);
+      return;
+    }
     onClose();
   };
 
@@ -320,6 +338,10 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
             </button>
           </div>
 
+          {polishError && (
+            <p role="alert" className="text-xs text-rose-300">{polishError}</p>
+          )}
+
           {polishResult && (
             <div className="space-y-3 pt-2 text-xs border-t border-[#222222]">
               <div className="flex items-center justify-between">
@@ -354,6 +376,9 @@ export const MyProfileModal: React.FC<MyProfileModalProps> = ({
         </div>
 
         {/* Footer Actions */}
+        {saveError && (
+          <p role="alert" className="text-xs text-rose-300">{saveError}</p>
+        )}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2 border-t border-[#222222]">
           <div className="flex items-center space-x-2">
             <span className="text-xs text-[#888888]">Switch Persona:</span>

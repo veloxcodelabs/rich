@@ -14,6 +14,7 @@ import {
   Lightbulb
 } from 'lucide-react';
 import { MemberProfile, DateItinerary } from '../types';
+import { postJson } from '../lib/api';
 
 interface VipDatePlannerModalProps {
   isOpen: boolean;
@@ -45,30 +46,28 @@ export const VipDatePlannerModal: React.FC<VipDatePlannerModalProps> = ({
   const [loading, setLoading] = useState(false);
   const [copied, setCopied] = useState(false);
   const [proposed, setProposed] = useState(false);
+  const [error, setError] = useState('');
 
   if (!isOpen) return null;
 
   const handleGenerate = async () => {
     setLoading(true);
     setProposed(false);
-    try {
-      const res = await fetch('/api/gemini/date-planner', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          city: selectedCity,
-          theme: selectedTheme,
-          userProfile: currentUserProfile,
-          targetMember: targetMember
-        })
-      });
-      const data = await res.json();
-      setItinerary(data);
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoading(false);
+    setError('');
+    const result = await postJson<DateItinerary & { error?: string }>('/api/gemini/date-planner', {
+      city: selectedCity,
+      theme: selectedTheme,
+      userProfile: currentUserProfile,
+      targetMember: targetMember
+    });
+    const steps = result.data?.steps;
+    if (!result.ok || !Array.isArray(steps) || steps.length === 0) {
+      setItinerary(null);
+      setError(result.data?.error || 'The concierge could not compose this itinerary. Please try again.');
+    } else {
+      setItinerary(result.data);
     }
+    setLoading(false);
   };
 
   const copyItinerary = () => {
@@ -156,6 +155,11 @@ export const VipDatePlannerModal: React.FC<VipDatePlannerModalProps> = ({
             </div>
           </div>
 
+          {error && (
+            <p role="alert" className="rounded-sm border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200 text-center">
+              {error}
+            </p>
+          )}
           <div className="text-center pt-2">
             <button
               onClick={handleGenerate}
@@ -198,7 +202,7 @@ export const VipDatePlannerModal: React.FC<VipDatePlannerModalProps> = ({
 
             {/* Timeline Steps */}
             <div className="space-y-4">
-              {itinerary.steps.map((step, idx) => (
+              {(itinerary.steps ?? []).map((step, idx) => (
                 <div
                   key={idx}
                   className="relative rounded-sm border border-[#222222] bg-[#111111] p-4 pl-5 space-y-2 hover:border-[#d4af37]/40 transition-colors"
