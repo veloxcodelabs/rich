@@ -29,7 +29,8 @@ function health() {
   return ok({
     status: "ok",
     service: "Aura Priv\xE9 Elite Dating Backend",
-    geminiConfigured: Boolean(process.env.GEMINI_API_KEY)
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY),
+    vercelEnv: process.env.VERCEL_ENV || null
   });
 }
 async function concierge(input) {
