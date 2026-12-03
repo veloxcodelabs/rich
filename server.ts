@@ -2,7 +2,7 @@ import express from 'express';
 import path from 'path';
 import dotenv from 'dotenv';
 import { createServer as createViteServer } from 'vite';
-import { dispatch } from './server/handlers';
+import { dispatch } from './server/handlers.js';
 
 dotenv.config();
 
