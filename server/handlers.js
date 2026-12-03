@@ -26,7 +26,11 @@ function fail(status, body) {
   return { status, body };
 }
 function health() {
-  return ok({ status: "ok", service: "Aura Priv\xE9 Elite Dating Backend" });
+  return ok({
+    status: "ok",
+    service: "Aura Priv\xE9 Elite Dating Backend",
+    geminiConfigured: Boolean(process.env.GEMINI_API_KEY)
+  });
 }
 async function concierge(input) {
   const body = asRecord(input);
