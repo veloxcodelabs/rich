@@ -1,4 +1,4 @@
-import { health } from '../server/handlers';
+import { health } from '../server/handlers.js';
 
 export function GET() {
   const result = health();
