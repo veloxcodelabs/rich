@@ -22,6 +22,7 @@ import {
   Check
 } from 'lucide-react';
 import { MemberProfile } from '../types';
+import { postJson } from '../lib/api';
 
 interface ProfileDetailModalProps {
   member: MemberProfile | null;
@@ -46,6 +47,7 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
   const [icebreakers, setIcebreakers] = useState<{ type: string; text: string }[]>([]);
   const [loadingIcebreakers, setLoadingIcebreakers] = useState(false);
   const [copiedIndex, setCopiedIndex] = useState<number | null>(null);
+  const [icebreakerError, setIcebreakerError] = useState('');
 
   if (!member) return null;
 
@@ -59,24 +61,19 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
 
   const generateIcebreakers = async () => {
     setLoadingIcebreakers(true);
-    try {
-      const res = await fetch('/api/gemini/icebreaker', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userProfile: currentUserProfile,
-          targetMember: member
-        })
-      });
-      const data = await res.json();
-      if (data.icebreakers) {
-        setIcebreakers(data.icebreakers);
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingIcebreakers(false);
+    setIcebreakerError('');
+    const result = await postJson<{ icebreakers?: { type: string; text: string }[] }>('/api/gemini/icebreaker', {
+      userProfile: currentUserProfile,
+      targetMember: member
+    });
+    const next = (result.data?.icebreakers ?? []).filter((item) => item?.text);
+    if (next.length === 0) {
+      setIcebreakerError('The wingman could not compose an opener. Please try again.');
+      setIcebreakers([]);
+    } else {
+      setIcebreakers(next);
     }
+    setLoadingIcebreakers(false);
   };
 
   const copyIcebreaker = (text: string, index: number) => {
@@ -295,6 +292,10 @@ export const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
                 {loadingIcebreakers ? 'Composing...' : icebreakers.length > 0 ? 'Regenerate' : 'Generate Suave Openers'}
               </button>
             </div>
+
+            {icebreakerError && (
+              <p role="alert" className="text-[11px] text-rose-300">{icebreakerError}</p>
+            )}
 
             {icebreakers.length > 0 && (
               <div className="space-y-2 pt-1">

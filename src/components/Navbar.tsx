@@ -28,6 +28,7 @@ interface NavbarProps {
   matchesCount: number;
   unreadCount: number;
   isLoggedIn?: boolean;
+  isDemoSession?: boolean;
   onOpenLogin: () => void;
   onOpenRegister: () => void;
   onSignOut?: () => void;
@@ -44,6 +45,7 @@ export const Navbar: React.FC<NavbarProps> = ({
   matchesCount,
   unreadCount,
   isLoggedIn = true,
+  isDemoSession = false,
   onOpenLogin,
   onOpenRegister,
   onSignOut
@@ -164,25 +166,17 @@ export const Navbar: React.FC<NavbarProps> = ({
               </button>
             </div>
           ) : (
-            /* Logged In: Fast Apply/Register button + Persona Switcher with Sign In & Sign Out options */
             <div className="flex items-center space-x-2">
-              <button
-                onClick={onOpenRegister}
-                className="hidden sm:flex items-center space-x-1.5 px-3 py-1.5 border border-[#d4af37]/40 text-[#d4af37] text-xs uppercase tracking-widest hover:bg-[#d4af37] hover:text-black transition-all rounded-sm bg-[#151515]"
-                title="Apply for VIP Membership / Register New Profile"
-              >
-                <UserPlus className="h-3.5 w-3.5" />
-                <span>Register</span>
-              </button>
-
-              <button
-                onClick={onOpenLogin}
-                className="hidden sm:flex items-center space-x-1.5 px-3 py-1.5 border border-[#333333] text-[#aaaaaa] text-xs uppercase tracking-widest hover:border-[#d4af37] hover:text-[#d4af37] transition-all rounded-sm bg-[#111111]"
-                title="Sign In with Another Account"
-              >
-                <LogIn className="h-3.5 w-3.5" />
-                <span>Log In</span>
-              </button>
+              {onSignOut && (
+                <button
+                  type="button"
+                  onClick={onSignOut}
+                  className="flex items-center space-x-1.5 px-3 py-1.5 border border-[#333333] text-[#aaaaaa] text-xs uppercase tracking-widest hover:border-rose-400 hover:text-rose-300 transition-all rounded-sm bg-[#111111]"
+                >
+                  <LogOut className="h-3.5 w-3.5" />
+                  <span>Sign Out</span>
+                </button>
+              )}
 
               {/* Persona Switcher & Profile */}
               <div className="relative">
@@ -195,13 +189,19 @@ export const Navbar: React.FC<NavbarProps> = ({
                     alt={currentPersona.name}
                     className="h-6 w-6 rounded-full object-cover ring-1 ring-[#d4af37]/60"
                   />
-                  <div className="text-left hidden sm:block">
+                  <div className="text-left">
                     <div className="flex items-center space-x-1">
-                      <span className="font-medium text-white text-xs">{currentPersona.name}</span>
-                      <ShieldCheck className="h-3 w-3 text-[#d4af37]" />
+                      <span className="font-medium text-white text-xs max-w-[7.5rem] sm:max-w-[10rem] truncate">{currentPersona.name}</span>
+                      {isDemoSession ? (
+                        <span className="rounded-sm border border-[#d4af37]/50 px-1 py-0.5 text-[8px] font-bold uppercase tracking-widest text-[#d4af37]">
+                          Demo
+                        </span>
+                      ) : (
+                        <ShieldCheck className="h-3 w-3 text-[#d4af37]" />
+                      )}
                     </div>
-                    <span className="text-[9px] uppercase tracking-wider text-[#888888] block -mt-0.5">
-                      {currentPersona.gender === 'male' ? "Founder's Circle" : 'Verified VIP'}
+                    <span className="text-[9px] uppercase tracking-wider text-[#888888] hidden sm:block -mt-0.5">
+                      {isDemoSession ? 'Demo profile' : currentPersona.location.city}
                     </span>
                   </div>
                   <ChevronDown className="h-3.5 w-3.5 text-[#666666]" />
@@ -225,7 +225,7 @@ export const Navbar: React.FC<NavbarProps> = ({
                     </div>
 
                     <div className="py-1 space-y-1 max-h-48 overflow-y-auto">
-                      {personas.map((p) => (
+                      {isDemoSession ? personas.map((p) => (
                         <button
                           key={p.id}
                           onClick={() => {
@@ -251,7 +251,11 @@ export const Navbar: React.FC<NavbarProps> = ({
                             <p className="text-[10px] text-[#888888] truncate">{p.headline}</p>
                           </div>
                         </button>
-                      ))}
+                      )) : (
+                        <div className="px-3 py-2 text-xs text-[#e0e0e0]">
+                          Signed in as <span className="font-semibold text-white">{currentPersona.name}</span>
+                        </div>
+                      )}
                     </div>
 
                     <div className="mt-2 border-t border-[#222222] pt-2 space-y-1.5">

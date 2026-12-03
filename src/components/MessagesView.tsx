@@ -15,7 +15,8 @@ import {
   Check
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { MatchItem, ChatMessage, MemberProfile, DateItinerary } from '../types';
+import { MatchItem, ChatMessage, MemberProfile } from '../types';
+import { postJson } from '../lib/api';
 
 interface MessagesViewProps {
   matches: MatchItem[];
@@ -59,6 +60,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
   const [aiSuggestions, setAiSuggestions] = useState<string[]>([]);
   const [loadingSuggestions, setLoadingSuggestions] = useState(false);
   const [showGiftMenu, setShowGiftMenu] = useState(false);
+  const [composerError, setComposerError] = useState('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
   const activeMessages = currentMatch ? chatHistories[currentMatch.member.id] || [] : [];
@@ -91,6 +93,7 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
     setInputText('');
     setAiSuggestions([]);
     setShowGiftMenu(false);
+    setComposerError('');
 
     if (giftType === 'champagne' || giftType === 'roses') {
       confetti({
@@ -101,63 +104,44 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
       });
     }
 
-    // Call Gemini to generate dynamic in-character reply from target persona
     setLoadingReply(true);
-    try {
-      const res = await fetch('/api/gemini/persona-chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetMember: currentMatch.member,
-          userProfile: currentUserProfile,
-          messageHistory: updatedHistory,
-          latestUserMessage: textToSend || `Sent a VIP gift: ${giftType}`
-        })
-      });
-      const data = await res.json();
-      
-      setTimeout(() => {
-        const partnerReply: ChatMessage = {
-          id: `reply-${Date.now()}`,
-          senderId: currentMatch.member.id,
-          text: data.reply || 'That sounds wonderful! Let us coordinate with the concierge soon.',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-        };
-
-        setChatHistories((prev) => ({
-          ...prev,
-          [currentMatch.member.id]: [...(prev[currentMatch.member.id] || []), partnerReply]
-        }));
-        setLoadingReply(false);
-      }, 1200);
-
-    } catch (e) {
-      console.error(e);
-      setLoadingReply(false);
-    }
+    const result = await postJson<{ reply?: string }>('/api/gemini/persona-chat', {
+      targetMember: currentMatch.member,
+      userProfile: currentUserProfile,
+      messageHistory: updatedHistory,
+      latestUserMessage: textToSend || `Sent a VIP gift: ${giftType}`
+    });
+    const reply = result.data?.reply?.trim();
+    const partnerReply: ChatMessage = {
+      id: `reply-${Date.now()}`,
+      senderId: currentMatch.member.id,
+      text: reply || 'The line went quiet for a moment. Please send that again.',
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    };
+    setChatHistories((prev) => ({
+      ...prev,
+      [currentMatch.member.id]: [...(prev[currentMatch.member.id] || []), partnerReply]
+    }));
+    setLoadingReply(false);
   };
 
   const handleGenerateWingmanReplies = async () => {
     if (!currentMatch) return;
     setLoadingSuggestions(true);
-    try {
-      const res = await fetch('/api/gemini/icebreaker', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userProfile: currentUserProfile,
-          targetMember: currentMatch.member
-        })
-      });
-      const data = await res.json();
-      if (data.icebreakers) {
-        setAiSuggestions(data.icebreakers.map((b: any) => b.text));
-      }
-    } catch (e) {
-      console.error(e);
-    } finally {
-      setLoadingSuggestions(false);
+    setComposerError('');
+    const result = await postJson<{ icebreakers?: { text?: string }[] }>('/api/gemini/icebreaker', {
+      userProfile: currentUserProfile,
+      targetMember: currentMatch.member
+    });
+    const suggestions = (result.data?.icebreakers ?? [])
+      .map((item) => item.text?.trim())
+      .filter((text): text is string => Boolean(text));
+    if (suggestions.length === 0) {
+      setComposerError('The wingman could not draft a line just now. Try again in a moment.');
+    } else {
+      setAiSuggestions(suggestions);
     }
+    setLoadingSuggestions(false);
   };
 
   return (
@@ -406,6 +390,9 @@ export const MessagesView: React.FC<MessagesViewProps> = ({
 
             {/* Chat Input Bar */}
             <div className="p-3 sm:p-4 border-t border-[#222222] bg-[#0a0a0a]">
+              {composerError && (
+                <p role="alert" className="mb-2 text-[11px] text-rose-300">{composerError}</p>
+              )}
               <form
                 onSubmit={(e) => {
                   e.preventDefault();

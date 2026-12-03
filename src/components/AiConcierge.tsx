@@ -14,12 +14,14 @@ import {
   Award
 } from 'lucide-react';
 import { MemberProfile } from '../types';
+import { postJson } from '../lib/api';
 
 interface AiConciergeProps {
   currentUserProfile: MemberProfile;
   allMembers: MemberProfile[];
   onSelectMember: (member: MemberProfile) => void;
   onOpenDatePlanner: () => void;
+  isGuest?: boolean;
 }
 
 interface Message {
@@ -32,12 +34,16 @@ export const AiConcierge: React.FC<AiConciergeProps> = ({
   currentUserProfile,
   allMembers,
   onSelectMember,
-  onOpenDatePlanner
+  onOpenDatePlanner,
+  isGuest = false
 }) => {
+  const opening = isGuest
+    ? 'Good evening. I am Sebastian Vance, your Private Matchmaking Concierge at Aura Privé. I have reviewed our global roster across London, Paris, Monaco, New York, and Dubai. Sign in when you are ready, or tell me how I may assist.'
+    : `Good evening, ${currentUserProfile.name}. I am Sebastian Vance, your Private Matchmaking Concierge at Aura Privé. I have reviewed our global roster of accomplished gentlemen and hot women across London, Paris, Monaco, New York, and Dubai. How may I assist your romantic pursuits this evening?`;
   const [messages, setMessages] = useState<Message[]>([
     {
       role: 'assistant',
-      content: `Good evening, ${currentUserProfile.name}. I am Sebastian Vance, your Private Matchmaking Concierge at Aura Privé. I have reviewed our global roster of accomplished gentlemen and hot women across London, Paris, Monaco, New York, and Dubai. How may I assist your romantic pursuits this evening?`,
+      content: opening,
       timestamp: 'Just now'
     }
   ]);
@@ -53,6 +59,13 @@ export const AiConcierge: React.FC<AiConciergeProps> = ({
     scrollToBottom();
   }, [messages, loading]);
 
+  useEffect(() => {
+    setMessages((prev) => {
+      if (prev.length !== 1 || prev[0].role !== 'assistant' || prev[0].content === opening) return prev;
+      return [{ ...prev[0], content: opening }];
+    });
+  }, [opening]);
+
   const handleSend = async (customPrompt?: string) => {
     const textToSend = customPrompt || inputText;
     if (!textToSend.trim() || loading) return;
@@ -67,45 +80,30 @@ export const AiConcierge: React.FC<AiConciergeProps> = ({
     setInputText('');
     setLoading(true);
 
-    try {
-      const res = await fetch('/api/gemini/concierge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: textToSend,
-          conversationHistory: messages,
-          userProfile: currentUserProfile,
-          activeMembers: allMembers.map(m => ({
-            name: m.name,
-            age: m.age,
-            city: m.location.city,
-            headline: m.headline,
-            netWorth: m.netWorthBracket,
-            passions: m.passions
-          }))
-        })
-      });
+    const result = await postJson<{ reply?: string }>('/api/gemini/concierge', {
+      message: textToSend,
+      conversationHistory: messages,
+      userProfile: currentUserProfile,
+      activeMembers: allMembers.map(m => ({
+        name: m.name,
+        age: m.age,
+        city: m.location.city,
+        headline: m.headline,
+        netWorth: m.netWorthBracket,
+        passions: m.passions
+      }))
+    });
 
-      const data = await res.json();
-      const assistantMsg: Message = {
+    const reply = result.data?.reply?.trim();
+    setMessages((prev) => [
+      ...prev,
+      {
         role: 'assistant',
-        content: data.reply || 'I am coordinating with our membership committee for further details.',
+        content: reply || 'My apologies, there was a momentary disruption in the salon. Please ask your question once more.',
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-      };
-      setMessages((prev) => [...prev, assistantMsg]);
-    } catch (e) {
-      console.error(e);
-      setMessages((prev) => [
-        ...prev,
-        {
-          role: 'assistant',
-          content: 'My apologies, there was a momentary disruption in the salon. Please ask your question once more.',
-          timestamp: 'Just now'
-        }
-      ]);
-    } finally {
-      setLoading(false);
-    }
+      }
+    ]);
+    setLoading(false);
   };
 
   const PROMPT_CHIPS = [
